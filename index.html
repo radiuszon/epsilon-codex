@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<title>Epsilon · Project Codex</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center;background:#10283b;color:#eff9fc;font:16px/1.6 "Leelawadee UI",Tahoma,sans-serif}
+main{padding:32px 18px;width:min(480px,100%)}
+header{display:flex;gap:14px;align-items:center;margin:0 0 28px}
+svg{width:52px;height:52px;color:#75e9d6}
+h1{font:700 28px system-ui;letter-spacing:-1px;margin:0}h1 span{color:#75e9d6}
+small{letter-spacing:.2em;font:11px system-ui;color:#bed5e1;letter-spacing:.18em}
+form{background:white;color:#16374c;border-radius:18px;padding:28px;box-shadow:0 12px 40px #001d3066}
+label{display:block;font-weight:bold;margin-bottom:8px}
+input,button{display:block;width:100%;padding:11px 14px;font:inherit;border-radius:8px;border:1px solid #aac1cc;color:inherit}
+input:focus{outline:3px solid #b3e6df;border-color:#076b67}
+button{margin-top:16px;background:#076b67;color:white;cursor:pointer;border:0;font-weight:bold}
+button:hover{background:#085650}button:disabled{opacity:.65;cursor:wait}
+p{color:#4e6773;font-size:14px;margin:15px 0 0}
+</style>
+</head>
+<body>
+<main>
+<header><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="24" cy="24" r="20"/><path d="M24 0v9m0 30v9M0 24h9m30 0h9M34 12l-6 16-14 8 6-16Z"/><path d="m20 20 14-8-6 16Z" fill="currentColor"/></svg>
+<div><small>PROJECT REFERENCE</small><h1>Epsilon <span>Codex</span></h1></div></header>
+<form id="gate">
+<label for="pass">รหัสผ่านของทีม</label>
+<input id="pass" type="password" autocomplete="current-password" required autofocus>
+<button id="unlock" type="submit">เปิด Codex</button>
+<p role="status" id="status">ใช้รหัสผ่านที่ได้รับจากทีมเพื่อเปิดคู่มือและคลังภาพ</p>
+</form>
+</main>
+<script>
+(()=>{
+ const get=id=>document.getElementById(id);
+ const text=new TextEncoder(), decode=new TextDecoder();
+ const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+ const salt=bytes('KwMo+56rIDSaBzUZBWGlJA=='), check=bytes('EGLapDd0+ob7SNCNUJWBbP1c4ZBHE26jEs8djwBE');
+ const to64=buf=>{
+  let s='';for(let i=0;i<buf.length;i+=8192)s+=String.fromCharCode(...buf.subarray(i,i+8192));return btoa(s)
+ };
+ const fragment=location.hash.slice(1);
+ if(!/^[\w-]{32}$/.test(fragment)){
+  get('pass').disabled=true;
+  get('unlock').disabled=true;
+  get('status').textContent='กรุณาเปิดลิงก์ฉบับเต็มที่ทีมส่งให้ รวมส่วนที่ขึ้นต้นด้วย #';
+  window.addEventListener('hashchange',()=>location.reload());
+  return;
+ }
+ get('gate').onsubmit=async e=>{
+  e.preventDefault();
+  const msg=get('status'),button=get('unlock'),input=get('pass');
+  button.disabled=true;
+  msg.textContent='กำลังตรวจรหัสผ่าน…';
+  try{
+   const base=await crypto.subtle.importKey('raw',text.encode(fragment+'|'+input.value.trim()),'PBKDF2',false,['deriveKey']);
+   const derive=s=>crypto.subtle.deriveKey({name:'PBKDF2',salt:s,iterations:600000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['decrypt','encrypt']);
+   const key=await derive(salt);
+   const open=(k,b,label)=>crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:text.encode(label)},k,b.slice(12));
+   try{await open(key,check,'check')}catch{msg.textContent='รหัสผ่านไม่ถูกต้อง กรุณาลองอีกครั้ง';input.select();return}
+   input.value='';
+   msg.textContent='กำลังโหลดเอกสารและภาพประกอบ…';
+   const res=await fetch('./content.bin?v=2b0328fb9eab');
+   if(!res.ok)throw Error();
+   const compressed=await open(key,new Uint8Array(await res.arrayBuffer()),'codex');
+   const html=await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+   const reviewKey=await derive(text.encode('epsilon/review/'+location.pathname));
+   const prefix=location.pathname+'#';
+   document.open();
+   window.readReview=async name=>{
+    const v=localStorage.getItem(prefix+name);
+    return v?decode.decode(await open(reviewKey,bytes(v),name)):null;
+   };
+   window.storeReview=async(name,json)=>{
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const body=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:text.encode(name)},reviewKey,text.encode(json));
+    const result=new Uint8Array(12+body.byteLength);result.set(iv);result.set(new Uint8Array(body),12);
+    localStorage.setItem(prefix+name,to64(result));
+   };
+   document.write(html);document.close();
+  }catch{msg.textContent='เปิดไม่สำเร็จ ตรวจอินเทอร์เน็ตและโหลดหน้าใหม่ด้วย Chrome หรือ Edge รุ่นปัจจุบัน'}
+  finally{button.disabled=false}
+ };
+})();
+</script>
+</body>
+</html>
